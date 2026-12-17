@@ -301,6 +301,22 @@ isolated function toAiChatMessageChunk(CreateChatCompletionStreamResponse w) ret
             mapped.push(toolCall);
         }
         toolCalls = mapped;
+    } else {
+        // The deprecated single `function_call` a few models and providers still stream. It has no id and no
+        // index, so it is the one call at index 0, and `chat` handles the same response the same way.
+        record {string? name = (); string? arguments = ();}? legacyCall = delta.function_call;
+        if legacyCall is record {string? name = (); string? arguments = ();} {
+            ai:ToolCallChunk toolCall = {index: 0};
+            string? name = legacyCall.name;
+            if name is string && name != "" {
+                toolCall.name = name;
+            }
+            string? arguments = legacyCall.arguments;
+            if arguments is string {
+                toolCall.arguments = arguments;
+            }
+            toolCalls = [toolCall];
+        }
     }
 
     ai:FinishReason? finishReason = mapFinishReason(choice.finish_reason);

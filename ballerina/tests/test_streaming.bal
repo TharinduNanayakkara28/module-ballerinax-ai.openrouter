@@ -396,6 +396,31 @@ function testChatStreamIgnoresEmptyToolCallIdsAndNames() returns error? {
     test:assertEquals(arguments, "{\"city\":\"Paris\"}");
 }
 
+// A model that still streams the deprecated single `function_call` must not end with a tool-calls finish reason and
+// no tool call to run: `chat` handles the same response, so the stream does too.
+@test:Config
+function testChatStreamMapsTheLegacyFunctionCall() returns error? {
+    ModelProvider provider = check streamingProvider("legacyfunction");
+    stream<ai:ChatMessageChunk, ai:Error?> chunks =
+        check provider->chatAsStream({role: ai:USER, content: "hi"});
+
+    string name = "";
+    string arguments = "";
+    ai:FinishReason? finishReason = ();
+    check from ai:ChatMessageChunk chunk in chunks
+        do {
+            foreach ai:ToolCallChunk toolCall in chunk.toolCalls ?: [] {
+                test:assertEquals(toolCall.index, 0, "The legacy function call is the one call at index 0");
+                name = toolCall.name ?: name;
+                arguments += toolCall.arguments ?: "";
+            }
+            finishReason = chunk.finishReason ?: finishReason;
+        };
+    test:assertEquals(name, "getWeather");
+    test:assertEquals(arguments, "{\"city\":\"Paris\"}");
+    test:assertEquals(finishReason, ai:TOOL_CALLS);
+}
+
 @test:Config
 function testChatStreamSkipsKeepAliveFrames() returns error? {
     ModelProvider provider = check streamingProvider("keepalive");

@@ -130,6 +130,17 @@ service /sse on new http:Listener(8082) {
         ]);
     }
 
+    // The deprecated single `function_call` delta, ending with the legacy `function_call` finish reason.
+    resource function post legacyfunction/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":null,"function_call":{"name":"getWeather","arguments":""}}`),
+            chatChunk(string `{"function_call":{"arguments":"{\"city\":"}}`),
+            chatChunk(string `{"function_call":{"arguments":"\"Paris\"}"}}`),
+            chatChunkWithFinishReason("function_call"),
+            "[DONE]"
+        ]);
+    }
+
     // A finish reason outside the `ai:FinishReason` set (one OpenRouter or an upstream provider adds later) must
     // map to `()` rather than panicking.
     resource function post unknownfinish/chat/completions() returns stream<http:SseEvent, error?>|error {
