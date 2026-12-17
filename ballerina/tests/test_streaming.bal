@@ -181,6 +181,53 @@ function testChatStreamMapsUnknownFinishReasonToNil() returns error? {
     test:assertEquals(content, "Partial");
 }
 
+// A choice with no `delta` or no `index` and a usage chunk with only a total are well-formed, and none of them may
+// end the stream: the content is fine even when a non-essential field is not there.
+@test:Config
+function testChatStreamToleratesLeanFrames() returns error? {
+    ModelProvider provider = check streamingProvider("lean");
+    stream<ai:ChatMessageChunk, ai:Error?> chunks =
+        check provider->chatAsStream({role: ai:USER, content: "hi"});
+
+    string content = "";
+    ai:FinishReason? finishReason = ();
+    check from ai:ChatMessageChunk chunk in chunks
+        do {
+            content += chunk.content ?: "";
+            finishReason = chunk.finishReason ?: finishReason;
+        };
+    test:assertEquals(content, "Hello world");
+    test:assertEquals(finishReason, ai:STOP);
+}
+
+// Explicit JSON `null` in fields that are absent elsewhere (the envelope id, the role, the id / type / name of a
+// continuation fragment) is well-formed, and a fragment with no `index` is numbered by its position.
+@test:Config
+function testChatStreamToleratesExplicitNullFields() returns error? {
+    ModelProvider provider = check streamingProvider("nulls");
+    stream<ai:ChatMessageChunk, ai:Error?> chunks =
+        check provider->chatAsStream({role: ai:USER, content: "hi"});
+
+    string arguments = "";
+    string? name = ();
+    string? id = ();
+    ai:FinishReason? finishReason = ();
+    check from ai:ChatMessageChunk chunk in chunks
+        do {
+            foreach ai:ToolCallChunk toolCall in chunk.toolCalls ?: [] {
+                test:assertEquals(toolCall.index, 0, "A fragment with no index is numbered by its position");
+                arguments += toolCall.arguments ?: "";
+                name = toolCall.name ?: name;
+                id = toolCall.id ?: id;
+            }
+            finishReason = chunk.finishReason ?: finishReason;
+        };
+    test:assertEquals(arguments, "{\"city\":\"Paris\"}");
+    test:assertEquals(name, "getWeather");
+    test:assertEquals(id, "call_a");
+    test:assertEquals(finishReason, ai:TOOL_CALLS);
+}
+
 @test:Config
 function testChatStreamSkipsKeepAliveFrames() returns error? {
     ModelProvider provider = check streamingProvider("keepalive");

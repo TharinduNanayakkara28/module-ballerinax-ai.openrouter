@@ -86,6 +86,35 @@ service /sse on new http:Listener(8082) {
         ]);
     }
 
+    // Frames that omit what the module never needs: a choice with no `delta` (an annotation-only chunk), a choice
+    // with no `index`, and a usage chunk with only a total. None of that is an error, so the text around it must
+    // still arrive and the stream must still finish.
+    resource function post lean/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"choices":[{"delta":{"role":"assistant","content":"Hello"}}]}`,
+            string `{"choices":[{"index":0,"finish_reason":null}]}`,
+            string `{"choices":[{"index":0,"delta":{"content":" world"}}]}`,
+            string `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+            string `{"choices":[],"usage":{"total_tokens":5}}`,
+            "[DONE]"
+        ]);
+    }
+
+    // Some upstream providers send explicit JSON `null` for fields that are absent elsewhere: the envelope `id`, the
+    // delta `role`, and the `id` / `type` / `name` of a continuation tool-call fragment. A tool-call fragment can
+    // also omit `index`; it is numbered by position then.
+    resource function post nulls/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            string `{"id":null,"object":null,"created":null,"model":null,"choices":[{"index":0,"delta":{"role":"assistant",` +
+                string `"content":null,"tool_calls":[{"index":0,"id":"call_a","type":"function",` +
+                string `"function":{"name":"getWeather","arguments":""}}]}}]}`,
+            string `{"id":null,"choices":[{"index":0,"delta":{"role":null,"tool_calls":[{"id":null,"type":null,` +
+                string `"function":{"name":null,"arguments":"{\"city\":\"Paris\"}"}}]}}]}`,
+            string `{"id":null,"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+            "[DONE]"
+        ]);
+    }
+
     // OpenRouter normalizes upstream failures to a finish reason of "error", which is
     // outside the `ai:FinishReason` set and must map to `()` rather than panicking.
     resource function post unknownfinish/chat/completions() returns stream<http:SseEvent, error?>|error {
