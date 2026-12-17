@@ -117,12 +117,31 @@ service /sse on new http:Listener(8082) {
         ]);
     }
 
-    // OpenRouter normalizes upstream failures to a finish reason of "error", which is
-    // outside the `ai:FinishReason` set and must map to `()` rather than panicking.
+    // A finish reason outside the `ai:FinishReason` set (one OpenRouter or an upstream provider adds later) must
+    // map to `()` rather than panicking.
     resource function post unknownfinish/chat/completions() returns stream<http:SseEvent, error?>|error {
         return sseEvents([
             chatChunk(string `{"role":"assistant","content":"Partial"}`),
+            chatChunkWithFinishReason("some_future_reason"),
+            "[DONE]"
+        ]);
+    }
+
+    // OpenRouter normalizes an upstream provider failing part-way to a finish reason of "error" - sometimes with an
+    // `error` object, sometimes without one - and keeps the HTTP status at 200.
+    resource function post finisherror/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Partial"}`),
             chatChunkWithFinishReason("error"),
+            "[DONE]"
+        ]);
+    }
+
+    resource function post finisherrordetail/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","content":"Partial"}`),
+            string `{"id":"gen-1","error":{"code":"server_error","message":"Provider disconnected unexpectedly"},` +
+                string `"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}`,
             "[DONE]"
         ]);
     }

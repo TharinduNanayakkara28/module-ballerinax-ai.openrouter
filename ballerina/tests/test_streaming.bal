@@ -319,6 +319,57 @@ function testChatStreamToleratesExplicitNullFields() returns error? {
     test:assertEquals(finishReason, ai:TOOL_CALLS);
 }
 
+// OpenRouter reports an upstream provider failing part-way as a finish reason of "error". The answer is incomplete,
+// and mapping it to "no finish reason" would hand the caller a truncated answer that looks complete, so it ends the
+// stream with an error. The text streamed before it is still delivered.
+@test:Config
+function testChatStreamReportsAnErrorFinishReasonAsAnError() returns error? {
+    ModelProvider provider = check streamingProvider("finisherror");
+    stream<ai:ChatMessageChunk, ai:Error?> chunks =
+        check provider->chatAsStream({role: ai:USER, content: "hi"});
+    [string, ai:Error?] [text, failure] = drainTextAndError(chunks);
+
+    test:assertEquals(text, "Partial");
+    test:assertTrue(failure is ai:LlmConnectionError, "A provider failure must not look like a normal finish");
+    test:assertTrue((<ai:Error>failure).message().includes("finish_reason: error"),
+            string `Unexpected message: ${(<ai:Error>failure).message()}`);
+}
+
+// When the frame also carries an `error` object, the provider's own message is what the caller sees.
+@test:Config
+function testChatStreamReportsTheProvidersMessageForAnErrorFinishReason() returns error? {
+    ModelProvider provider = check streamingProvider("finisherrordetail");
+    stream<ai:ChatMessageChunk, ai:Error?> chunks =
+        check provider->chatAsStream({role: ai:USER, content: "hi"});
+    [string, ai:Error?] [text, failure] = drainTextAndError(chunks);
+
+    test:assertEquals(text, "Partial");
+    test:assertTrue(failure is ai:Error);
+    test:assertTrue((<ai:Error>failure).message().includes("Provider disconnected unexpectedly"),
+            string `Unexpected message: ${(<ai:Error>failure).message()}`);
+}
+
+@test:Config
+function testGenerateAsStreamReportsAnErrorFinishReasonAsAnError() returns error? {
+    ModelProvider provider = check streamingProvider("finisherror");
+    stream<string, ai:Error?> textStream = check provider->generateAsStream(`hi`);
+    string[] fragments = [];
+    ai:Error? failure = ();
+    while true {
+        record {|string value;|}|ai:Error? next = textStream.next();
+        if next is () {
+            break;
+        }
+        if next is ai:Error {
+            failure = next;
+            break;
+        }
+        fragments.push(next.value);
+    }
+    test:assertEquals(fragments, ["Partial"]);
+    test:assertTrue(failure is ai:LlmConnectionError, "A partial answer must be reported as incomplete");
+}
+
 @test:Config
 function testChatStreamSkipsKeepAliveFrames() returns error? {
     ModelProvider provider = check streamingProvider("keepalive");

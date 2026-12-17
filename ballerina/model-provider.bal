@@ -414,6 +414,13 @@ public isolated distinct client class ModelProvider {
     }
 }
 
+# Tells whether a chunk reports that the upstream provider failed part-way.
+#
+# + wireChunk - The wire chunk
+# + return - `true` when the chunk's finish reason is `error`
+isolated function hasErrorFinish(CreateChatCompletionStreamResponse wireChunk) returns boolean =>
+    wireChunk.choices.length() > 0 && wireChunk.choices[0].finish_reason == "error";
+
 const MAX_ERROR_DATA_LENGTH = 200;
 
 # Shortens event data for use inside an error message.
@@ -567,6 +574,14 @@ class OpenRouterChunkIterator {
             if wireChunk is error {
                 return self.failStream(error ai:LlmInvalidResponseError(
                         string `Unexpected chunk shape received from the model: ${truncateForMessage(trimmedData)}`));
+            }
+            if hasErrorFinish(wireChunk) {
+                // OpenRouter reports an upstream provider failing part-way as a finish reason of "error". The answer
+                // is incomplete, and `ai:FinishReason` has no value for it, so mapping it to "no finish reason" would
+                // hand the caller a truncated answer that looks complete. The text streamed so far was already
+                // delivered. (When the frame also carries an `error` object, its message is reported above.)
+                return self.failStream(error ai:LlmConnectionError(
+                        "The model provider failed before the response was complete (finish_reason: error)"));
             }
             self.recordObservations(wireChunk);
             ai:ChatMessageChunk? chunk = toAiChatMessageChunk(wireChunk);
