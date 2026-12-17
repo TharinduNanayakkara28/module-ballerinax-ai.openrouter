@@ -117,6 +117,19 @@ service /sse on new http:Listener(8082) {
         ]);
     }
 
+    // An upstream provider that sends an empty string, rather than omitting the field, for the id, type and name on
+    // the continuation fragments of a tool call. The real id and name are on the first fragment.
+    resource function post emptyids/chat/completions() returns stream<http:SseEvent, error?>|error {
+        return sseEvents([
+            chatChunk(string `{"role":"assistant","tool_calls":[{"index":0,"id":"call_a","type":"function",` +
+                    string `"function":{"name":"getWeather","arguments":""}}]}`),
+            chatChunk(string `{"tool_calls":[{"index":0,"id":"","type":"","function":{"name":"","arguments":"{\"city\":"}}]}`),
+            chatChunk(string `{"tool_calls":[{"index":0,"id":"","type":"","function":{"name":"","arguments":"\"Paris\"}"}}]}`),
+            chatChunkWithFinishReason("tool_calls"),
+            "[DONE]"
+        ]);
+    }
+
     // A finish reason outside the `ai:FinishReason` set (one OpenRouter or an upstream provider adds later) must
     // map to `()` rather than panicking.
     resource function post unknownfinish/chat/completions() returns stream<http:SseEvent, error?>|error {

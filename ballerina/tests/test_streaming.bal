@@ -370,6 +370,32 @@ function testGenerateAsStreamReportsAnErrorFinishReasonAsAnError() returns error
     test:assertTrue(failure is ai:LlmConnectionError, "A partial answer must be reported as incomplete");
 }
 
+// Only the first fragment of a tool call carries its id and name. An upstream provider that sends an empty string on
+// the rest must not overwrite them when the fragments are accumulated: an empty `tool_call_id` makes the next
+// request fail.
+@test:Config
+function testChatStreamIgnoresEmptyToolCallIdsAndNames() returns error? {
+    ModelProvider provider = check streamingProvider("emptyids");
+    stream<ai:ChatMessageChunk, ai:Error?> chunks =
+        check provider->chatAsStream({role: ai:USER, content: "hi"});
+
+    string id = "";
+    string name = "";
+    string arguments = "";
+    check from ai:ChatMessageChunk chunk in chunks
+        do {
+            foreach ai:ToolCallChunk toolCall in chunk.toolCalls ?: [] {
+                // The accumulation a consumer does: the latest value wins.
+                id = toolCall.id ?: id;
+                name = toolCall.name ?: name;
+                arguments += toolCall.arguments ?: "";
+            }
+        };
+    test:assertEquals(id, "call_a");
+    test:assertEquals(name, "getWeather");
+    test:assertEquals(arguments, "{\"city\":\"Paris\"}");
+}
+
 @test:Config
 function testChatStreamSkipsKeepAliveFrames() returns error? {
     ModelProvider provider = check streamingProvider("keepalive");

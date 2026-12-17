@@ -280,14 +280,17 @@ isolated function toAiChatMessageChunk(CreateChatCompletionStreamResponse w) ret
             // An upstream provider that omits the index is numbered by position in the array.
             ai:ToolCallChunk toolCall = {index: t.index ?: position};
             position += 1;
+            // Only the first fragment of a call carries its id and name. Some upstream providers send an empty
+            // string on the rest instead of omitting the field, and forwarding it would overwrite the real one
+            // when the fragments are accumulated.
             string? id = t?.id;
-            if id is string {
+            if id is string && id != "" {
                 toolCall.id = id;
             }
             ChatCompletionMessageToolCallChunkFunction? fn = t.'function;
             if fn is ChatCompletionMessageToolCallChunkFunction {
                 string? name = fn.name;
-                if name is string {
+                if name is string && name != "" {
                     toolCall.name = name;
                 }
                 string? arguments = fn.arguments;
