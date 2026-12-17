@@ -193,6 +193,9 @@ public isolated distinct client class ModelProvider {
 
     # Sends a streaming chat request to the OpenRouter model with the given messages and tools.
     #
+    # The `timeout` of the connection configuration also applies to a stream that stays silent, for example while a
+    # reasoning model thinks before its first token. Raise it for such a model.
+    #
     # + messages - List of chat messages or a single user message
     # + tools - Tool definitions to be used for the tool call
     # + stop - Stop sequence to stop the completion
