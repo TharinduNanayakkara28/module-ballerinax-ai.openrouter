@@ -15,6 +15,8 @@
 // under the License.
 
 import ballerina/ai;
+import ballerina/ai.observe;
+import ballerina/http;
 import ballerina/test;
 
 const SSE_BASE_URL = "http://localhost:8082/sse";
@@ -183,6 +185,69 @@ function testChatStreamMapsUnknownFinishReasonToNil() returns error? {
 
 // A choice with no `delta` or no `index` and a usage chunk with only a total are well-formed, and none of them may
 // end the stream: the content is fine even when a non-essential field is not there.
+// An event stream that serves the given events and records whether it was closed, which is what returns the
+// underlying connection to the pool.
+isolated class RecordingEventStream {
+    private final readonly & http:SseEvent[] events;
+    private int position = 0;
+    private boolean closed = false;
+
+    isolated function init(http:SseEvent[] events) {
+        self.events = events.cloneReadOnly();
+    }
+
+    public isolated function next() returns record {|http:SseEvent value;|}|error? {
+        lock {
+            if self.position < self.events.length() {
+                int index = self.position;
+                self.position += 1;
+                return {value: self.events[index].clone()};
+            }
+        }
+        return ();
+    }
+
+    public isolated function close() returns error? {
+        lock {
+            self.closed = true;
+        }
+    }
+
+    isolated function wasClosed() returns boolean {
+        lock {
+            return self.closed;
+        }
+    }
+}
+
+// The response ends at `[DONE]` (or at an error), but its connection is only returned to the pool once the body is
+// closed, and a caller that reads to the end never calls `close()`: the stream must release it by itself.
+@test:Config
+function testConnectionIsReleasedWhenTheStreamEnds() returns error? {
+    foreach http:SseEvent[] events in [
+        [{data: chatChunk(string `{"role":"assistant","content":"Hi"}`)}, {data: chatChunkWithFinishReason("stop")},
+            {data: "[DONE]"}],
+        [{data: chatChunk(string `{"role":"assistant","content":"Hi"}`)}, {data: "{not json"}],
+        [{data: chatChunk(string `{"role":"assistant","content":"Hi"}`)}]
+    ] {
+        RecordingEventStream recording = new (events);
+        stream<http:SseEvent, error?> sse = new (recording);
+        final observe:ChatSpan span = observe:createChatSpan("openai/gpt-5");
+        OpenRouterChunkIterator iterator = new (sse, span, isolated function(error? err) {
+            span.close(err);
+        });
+        while true {
+            record {|ai:ChatMessageChunk value;|}|ai:Error? next = iterator.next();
+            if next is () || next is ai:Error {
+                break;
+            }
+        }
+        test:assertTrue(recording.wasClosed(), "The connection must be released once the stream has ended");
+        // Closing afterwards is still fine.
+        test:assertEquals(iterator.close(), ());
+    }
+}
+
 // Drains a chunk stream, keeping the text that arrived and the error that ended it, if any.
 isolated function drainTextAndError(stream<ai:ChatMessageChunk, ai:Error?> chunks) returns [string, ai:Error?] {
     string text = "";

@@ -465,7 +465,12 @@ isolated function openSseStream(http:Client streamClient, string path, anydata r
     }
     stream<http:SseEvent, error?>|error sseStream = response.getSseEventStream();
     if sseStream is error {
-        return error ai:LlmConnectionError("Failed to open the SSE stream from the model", sseStream);
+        // A 2xx with a body that is not an event stream (an HTML page from a gateway): read the body so the
+        // connection is released back to the pool, and report what was sent.
+        string? detail = extractHttpErrorDetail(response);
+        return error ai:LlmConnectionError(detail is string
+            ? string `Failed to open the SSE stream from the model: ${truncateForMessage(detail)}`
+            : "Failed to open the SSE stream from the model", sseStream);
     }
     return sseStream;
 }
@@ -520,6 +525,8 @@ class OpenRouterChunkIterator {
     // Whether the response reached its end: a finish reason or the `[DONE]` sentinel was seen. A stream that ends
     // without either was cut short.
     private boolean completed = false;
+    // Whether the underlying event stream was closed, so its connection is released exactly once.
+    private boolean released = false;
 
     isolated function init(stream<http:SseEvent, error?> sseStream, observe:LlmSpan span, SpanCloser closeSpan) {
         self.sseStream = sseStream;
@@ -596,7 +603,7 @@ class OpenRouterChunkIterator {
         if !self.markDone() {
             self.closeSpan(());
         }
-        error? result = self.sseStream.close();
+        error? result = self.releaseConnection();
         if result is error {
             return error ai:LlmConnectionError("Error while closing the model stream", result);
         }
@@ -633,20 +640,46 @@ class OpenRouterChunkIterator {
         }
     }
 
-    // Ends the stream cleanly, closing the span exactly once.
+    // Ends the stream cleanly, closing the span exactly once. The connection is released as well: the response ends
+    // at `[DONE]`, but the connection is only returned to the pool once its body is closed, and a caller that reads
+    // to the end never calls `close()`.
     private isolated function finish() returns () {
         if !self.markDone() {
             self.closeSpan(());
         }
+        self.releaseConnectionQuietly();
         return ();
     }
 
-    // Ends the stream with an error, closing the span exactly once.
+    // Ends the stream with an error, closing the span exactly once and releasing the connection.
     private isolated function failStream(ai:Error err) returns ai:Error {
         if !self.markDone() {
             self.closeSpan(err);
         }
+        self.releaseConnectionQuietly();
         return err;
+    }
+
+    // Releases the connection when the stream is over, ignoring a failure to close: the caller has no use for it,
+    // and the stream's own outcome is what gets reported.
+    private isolated function releaseConnectionQuietly() {
+        error? result = self.releaseConnection();
+        if result is error {
+            return;
+        }
+    }
+
+    // Closes the underlying event stream, which releases its connection, once.
+    private isolated function releaseConnection() returns error? {
+        boolean wasReleased;
+        lock {
+            wasReleased = self.released;
+            self.released = true;
+        }
+        if wasReleased {
+            return ();
+        }
+        return self.sseStream.close();
     }
 
     private isolated function isDone() returns boolean {
